@@ -8,7 +8,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test"
+    "test": "node --test",
+    "train:ml": "node ml/train.mjs",
+    "train:fields": "node ai/train.mjs"
   },
   "engines": {
     "node": ">=22.13.0"
