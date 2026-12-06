@@ -146,7 +146,6 @@ export default function Home() {
           <span className="brand-mark">i<span>.</span></span>
           <span>intern<span className="brand-ai">AI</span></span>
         </Link>
-        <div className="header-note"><span className="live-dot" /> Your next step starts here</div>
       </header>
 
       <section className="hero">
