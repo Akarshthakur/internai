@@ -2,7 +2,6 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { recommendRoles } from "../lib/recommendations";
 
 const steps = [
   { id: "upload", label: "Upload résumé" },
@@ -29,7 +28,6 @@ function Icon({ name, size = 20 }) {
     file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /><path d="M8 13h8M8 17h8" /></>,
     plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
     shield: <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z" /><path d="m9 12 2 2 4-4" /></>,
-    sparkles: <><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" /><path d="m19 14 1.2 2.8L23 18l-2.8 1.2L19 22l-1.2-2.8L15 18l2.8-1.2L19 14z" /><path d="m5 2 .8 2.2L8 5l-2.2.8L5 8l-.8-2.2L2 5l2.2-.8L5 2z" /></>,
     upload: <><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M20 16.5v2A2.5 2.5 0 0 1 17.5 21h-11A2.5 2.5 0 0 1 4 18.5v-2" /></>,
     x: <><path d="m18 6-12 12" /><path d="m6 6 12 12" /></>,
   };
@@ -67,6 +65,9 @@ export default function Home() {
   const [step, setStep] = useState("upload");
   const [file, setFile] = useState(null);
   const [skills, setSkills] = useState([]);
+  const [skillDetails, setSkillDetails] = useState([]);
+  const [matches, setMatches] = useState([]);
+  const [fields, setFields] = useState([]);
   const [experience, setExperience] = useState(null);
   const [education, setEducation] = useState(null);
   const [skillDraft, setSkillDraft] = useState("");
@@ -115,6 +116,8 @@ export default function Home() {
       }
 
       setSkills(result.skills);
+      setSkillDetails(Array.isArray(result.skillDetails) ? result.skillDetails : []);
+      setFields(Array.isArray(result.fields) ? result.fields : []);
       setExperience(result.experience);
       setEducation(result.education);
       setStep("review");
@@ -129,6 +132,9 @@ export default function Home() {
     setStep("upload");
     setFile(null);
     setSkills([]);
+    setSkillDetails([]);
+    setMatches([]);
+    setFields([]);
     setExperience(null);
     setEducation(null);
     setSkillDraft("");
@@ -136,15 +142,34 @@ export default function Home() {
     if (inputRef.current) inputRef.current.value = "";
   };
 
-  const roleMatches = recommendRoles(skills);
-  const currentStepIndex = steps.findIndex((item) => item.id === step);
+  const showMatches = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/recommend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ skills }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || "We couldn't rank roles just now.");
+      }
+      setMatches(Array.isArray(result.recommendations) ? result.recommendations : []);
+      setStep("results");
+    } catch (requestError) {
+      setError(requestError.message || "We couldn't rank roles just now.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <main>
       <header className="site-header">
         <Link className="brand" href="/" aria-label="InternAI home">
           <span className="brand-mark">i<span>.</span></span>
-          <span>intern<span className="brand-ai">AI</span></span>
+          <span>InternAI</span>
         </Link>
       </header>
 
@@ -155,8 +180,7 @@ export default function Home() {
           <p>Share your résumé. We’ll find the skills you bring and the roles where they can take you.</p>
         </div>
         <div className="hero-note">
-          <span className="hero-note-icon"><Icon name="sparkles" size={19} /></span>
-          <span><strong>Made for your next move</strong><small>Just three simple steps to get started</small></span>
+          <span><strong>Three steps</strong><small>Upload a résumé, review the skills, then see role matches</small></span>
         </div>
       </section>
 
@@ -205,13 +229,12 @@ export default function Home() {
               <button className="button button-primary upload-submit" type="submit" disabled={busy}>
                 {busy ? "Reading your résumé…" : <>Find my matches <Icon name="arrow" size={18} /></>}
               </button>
-              <div className="privacy-note"><Icon name="shield" size={16} /><span>Your résumé is processed for this session and isn’t saved by this demo.</span></div>
+              <div className="privacy-note"><Icon name="shield" size={16} /><span>Your résumé is read for this session and isn’t saved here. If an analysis service is configured, the text is sent for this request only.</span></div>
             </form>
 
             <aside className="how-card">
               <div className="how-card-top">
                 <span className="tiny-label">HOW IT WORKS</span>
-                <span className="how-sparkle"><Icon name="sparkles" size={18} /></span>
               </div>
               <div className="how-item">
                 <span className="how-number">01</span>
@@ -244,7 +267,7 @@ export default function Home() {
                 <div className="review-heading"><div><h3>Your skills</h3><p>Remove anything that doesn’t feel right, or add what we missed.</p></div><span className="count-pill">{skills.length} found</span></div>
                 <div className="skill-list">
                   {skills.map((skill) => (
-                    <span className="skill-chip" key={skill}>
+                    <span className="skill-chip" key={skill} title={skillDetails.find((detail) => detail.name === skill)?.evidence || undefined}>
                       {skill}
                       <button type="button" onClick={() => removeSkill(skill)} aria-label={`Remove ${skill}`}><Icon name="x" size={13} /></button>
                     </span>
@@ -263,15 +286,14 @@ export default function Home() {
               {error && <p className="error-message" role="alert">{error}</p>}
               <div className="review-actions">
                 <button className="text-button" type="button" onClick={startOver}>Start over</button>
-                <button className="button button-primary" type="button" onClick={() => { setError(""); setStep("results"); }}>See my matches <Icon name="arrow" size={18} /></button>
+                <button className="button button-primary" type="button" onClick={showMatches} disabled={busy}>{busy ? "Finding matches…" : <>See my matches <Icon name="arrow" size={18} /></>}</button>
               </div>
             </section>
             <aside className="review-aside">
-              <div className="aside-icon"><Icon name="sparkles" size={19} /></div>
-              <p className="aside-quote">“Your skills are a starting point, not a box to fit into.”</p>
+              <p className="aside-quote">Keep only the skills you actually have.</p>
               <p className="aside-caption">Your recommendations are based on the skills you choose to keep.</p>
               <div className="aside-rule" />
-              <p className="aside-caption">Our demo uses a transparent skills-based match. No external AI service or résumé storage is involved.</p>
+              <p className="aside-caption">Matches are ranked on the server from the skills you keep. Résumé files aren’t stored.</p>
             </aside>
           </div>
         )}
@@ -280,12 +302,12 @@ export default function Home() {
           <div className="results-layout">
             <section className="results-main">
               <div className="results-intro">
-                <span className="results-badge"><Icon name="sparkles" size={14} /> YOUR SKILLS, YOUR POSSIBILITIES</span>
-                <p>Based on <strong>{skills.length} {skills.length === 1 ? "skill" : "skills"}</strong> in your profile. The score reflects how many role-specific skills you match.</p>
+                <span className="results-badge">ROLE MATCHES</span>
+                <p>Based on <strong>{skills.length} {skills.length === 1 ? "skill" : "skills"}</strong> in your profile. The score is the model’s match for those skills, from 0 to 100.</p>
               </div>
-              {roleMatches.length > 0 ? (
+              {matches.length > 0 ? (
                 <div className="role-list">
-                  {roleMatches.map((role, index) => (
+                  {matches.map((role, index) => (
                     <article className={`role-card ${index === 0 ? "role-card-top" : ""}`} key={role.id}>
                       <div className="role-card-head">
                         <div className="role-icon"><Icon name="file" size={19} /></div>
@@ -293,6 +315,7 @@ export default function Home() {
                       </div>
                       <h3>{role.title}</h3>
                       <p className="role-description">{role.description}</p>
+                      <p className="role-description">{role.explanation}</p>
                       <div className="match-bar"><span style={{ width: `${role.score}%` }} /></div>
                       <div className="matched-label">SKILLS THAT MATCH</div>
                       <div className="matched-skills">
@@ -300,12 +323,19 @@ export default function Home() {
                           ? role.matchedSkills.map((skill) => <span className="matched-chip" key={skill}>{skill}</span>)
                           : <span className="no-match-copy">No direct skill matches yet</span>}
                       </div>
+                      {role.missingSkills?.length > 0 && (
+                        <>
+                          <div className="matched-label">ALSO LISTED FOR THIS ROLE</div>
+                          <div className="matched-skills">
+                            {role.missingSkills.map((skill) => <span className="missing-chip" key={skill}>{skill}</span>)}
+                          </div>
+                        </>
+                      )}
                     </article>
                   ))}
                 </div>
               ) : (
                 <div className="no-results">
-                  <span className="aside-icon"><Icon name="sparkles" size={20} /></span>
                   <h3>Add a few skills to get started</h3>
                   <p>We need at least one skill in your profile to find relevant roles.</p>
                 </div>
@@ -320,6 +350,12 @@ export default function Home() {
               <h3>A good place to begin</h3>
               <p className="aside-caption">These are the skills we used to find your matches. You can edit them any time.</p>
               <div className="profile-skill-list">{skills.map((skill) => <span key={skill}>{skill}</span>)}</div>
+              {fields.length > 0 && (
+                <div className="aside-detail">
+                  <span>CAREER FIELDS FROM THE RÉSUMÉ</span>
+                  {fields.map((field) => <strong key={field.id}>{field.title} · {field.score}%</strong>)}
+                </div>
+              )}
               {experience && <div className="aside-detail"><span>EXPERIENCE</span><strong>{experience}</strong></div>}
               {education && <div className="aside-detail"><span>EDUCATION</span><strong>{education}</strong></div>}
               <div className="results-privacy"><Icon name="shield" size={16} /><span>Your résumé isn’t stored by this demo.</span></div>
@@ -329,7 +365,7 @@ export default function Home() {
       </section>
 
       <footer className="site-footer">
-        <span>intern<span className="brand-ai">AI</span> <span className="footer-dot">·</span> A clearer path to your next role.</span>
+        <span>InternAI <span className="footer-dot">·</span> A clearer path to your next role.</span>
         <span>Simple, private, and built around your skills.</span>
       </footer>
     </main>

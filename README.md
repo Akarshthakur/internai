@@ -15,7 +15,9 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## How matching works
 
-The demo extracts résumé text on the server with PDF.js and Mammoth. It does not save résumé files or call an external AI service. Skill detection uses a small editable keyword catalog, and role scores show the percentage of each role’s listed skills that match the reviewed profile. This keeps the core flow usable without API keys; a hosted NLP/ML service can be connected later.
+The demo extracts résumé text on the server with PDF.js and Mammoth. It does not save résumé files. Skill detection uses a keyword catalog. Role scores come from a small logistic model in `ml/model.js`, ranked on the server from the skills you keep.
+
+Copy `.env.example` to `.env.local` to point analysis at an external service (`ML_API_URL` and `ML_API_KEY`). Leave both empty to use the built-in matcher. Do not commit real keys.
 
 Supported uploads are PDF and DOCX files up to 5 MB. Password-protected and scanned image-only PDFs are not supported.
 

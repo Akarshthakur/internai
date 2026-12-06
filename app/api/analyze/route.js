@@ -1,99 +1,46 @@
-import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import mammoth from "mammoth";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import * as pdfjsWorker from "pdfjs-dist/legacy/build/pdf.worker.mjs";
+import { rateLimited, tooManyRequests } from "../../../lib/rateLimit.js";
+import { classifyFields } from "../../../ai/infer.js";
+import { resolveProfile, ServiceError } from "../../../lib/analysis.js";
+
+// Next bundles this route, so the worker's relative import never resolves.
+// Hand PDF.js the handler directly and keep parsing on the main thread.
+globalThis.pdfjsWorker = { WorkerMessageHandler: pdfjsWorker.WorkerMessageHandler };
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const MAX_PDF_PAGES = 40;
 const MAX_TEXT_LENGTH = 150_000;
 
-const skillAliases = [
-  ["JavaScript", ["javascript", "js"]],
-  ["TypeScript", ["typescript", "ts"]],
-  ["React", ["react", "react.js", "reactjs"]],
-  ["Next.js", ["next.js", "nextjs"]],
-  ["HTML", ["html", "html5"]],
-  ["CSS", ["css", "css3"]],
-  ["Node.js", ["node.js", "nodejs"]],
-  ["Python", ["python"]],
-  ["Java", ["java"]],
-  ["SQL", ["sql", "mysql", "postgresql", "postgres"]],
-  ["REST APIs", ["rest api", "restful api", "rest apis"]],
-  ["Docker", ["docker"]],
-  ["Excel", ["excel", "microsoft excel"]],
-  ["Tableau", ["tableau"]],
-  ["Power BI", ["power bi"]],
-  ["Statistics", ["statistics", "statistical analysis"]],
-  ["Machine Learning", ["machine learning", "ml"]],
-  ["TensorFlow", ["tensorflow"]],
-  ["PyTorch", ["pytorch"]],
-  ["NLP", ["natural language processing", "nlp"]],
-  ["Figma", ["figma"]],
-  ["UX Design", ["ux design", "user experience"]],
-  ["UI Design", ["ui design", "user interface"]],
-  ["User Research", ["user research", "usability research"]],
-  ["Prototyping", ["prototyping", "prototypes"]],
-  ["Adobe XD", ["adobe xd"]],
-  ["Product Management", ["product management", "product manager"]],
-  ["Agile", ["agile", "scrum"]],
-  ["Roadmapping", ["roadmapping", "product roadmap"]],
-  ["Analytics", ["analytics", "data analytics"]],
-  ["Communication", ["communication", "stakeholder management"]],
-  ["Git", ["git", "github"]],
-  ["C++", ["c++"]],
-  ["C#", ["c#"]],
-  ["AWS", ["aws", "amazon web services"]],
-  ["Azure", ["azure", "microsoft azure"]],
-];
-
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function includesTerm(text, term) {
-  const expression = escapeRegExp(term).replace(/\s+/g, "\\s+");
-  return new RegExp(`(^|[^a-z0-9])${expression}(?=$|[^a-z0-9])`, "i").test(text);
-}
-
-function extractProfile(text) {
-  const normalizedText = text.toLowerCase();
-  const skills = skillAliases
-    .filter(([, aliases]) => aliases.some((alias) => includesTerm(normalizedText, alias)))
-    .map(([skill]) => skill);
-
-  const experienceMatch = text.match(/\b(\d+(?:\.\d+)?\s*\+?\s*(?:years?|yrs?))\b/i);
-  const educationMatch = text.match(
-    /\b(Ph\.?\s?D\.?|doctorate|master'?s?|M\.?\s?S\.?|M\.?\s?Sc\.?|MBA|bachelor'?s?|B\.?\s?S\.?|B\.?\s?A\.?|B\.?\s?Tech|M\.?\s?Tech|associate'?s?|diploma)\b/i,
-  );
-
-  return {
-    skills,
-    experience: experienceMatch ? `${experienceMatch[1].replace(/\s+/g, " ")} of experience` : null,
-    education: educationMatch ? educationMatch[1].replace(/\s+/g, " ") : null,
-  };
-}
-
 async function extractPdfText(buffer) {
-  const document = await pdfjsLib.getDocument({
+  const task = pdfjsLib.getDocument({
     data: new Uint8Array(buffer),
     isEvalSupported: false,
     useSystemFonts: true,
-  }).promise;
+  });
 
-  if (document.numPages > MAX_PDF_PAGES) {
-    await document.destroy();
-    return { error: `Please upload a PDF with ${MAX_PDF_PAGES} pages or fewer.` };
-  }
+  try {
+    const document = await task.promise;
+    if (document.numPages > MAX_PDF_PAGES) {
+      return { error: `Please upload a PDF with ${MAX_PDF_PAGES} pages or fewer.` };
+    }
 
-  const pages = [];
-  for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
-    const page = await document.getPage(pageNumber);
-    const content = await page.getTextContent();
-    pages.push(content.items.map((item) => ("str" in item ? item.str : "")).join(" "));
+    const pages = [];
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
+      const page = await document.getPage(pageNumber);
+      const content = await page.getTextContent();
+      pages.push(content.items.map((item) => ("str" in item ? item.str : "")).join(" "));
+      page.cleanup();
+    }
+    return { text: pages.join("\n") };
+  } finally {
+    await task.destroy();
   }
-  await document.destroy();
-  return { text: pages.join("\n") };
 }
 
 export async function POST(request) {
+  if (rateLimited(request)) return tooManyRequests();
   let formData;
   try {
     formData = await request.formData();
@@ -134,7 +81,7 @@ export async function POST(request) {
       extracted = { text: result.value };
     }
   } catch (error) {
-    console.error("Résumé parsing failed:", error);
+    console.error("Résumé parsing failed:", error?.message || error?.name || "Error");
     return Response.json(
       { error: "We couldn’t read this résumé. It may be damaged or password-protected." },
       { status: 422 },
@@ -156,5 +103,19 @@ export async function POST(request) {
     return Response.json({ error: "This résumé has too much text to analyze. Please upload a shorter file." }, { status: 413 });
   }
 
-  return Response.json(extractProfile(text));
+  try {
+    const profile = await resolveProfile(text);
+    let fields = [];
+    try {
+      fields = classifyFields(text);
+    } catch (error) {
+      console.error("Career field model failed:", error?.message || "Error");
+    }
+    return Response.json({ ...profile, fields });
+  } catch (error) {
+    const status = error instanceof ServiceError ? error.status : 502;
+    const message = error instanceof ServiceError ? error.message : "The analysis service is unavailable.";
+    console.error("Résumé analysis failed:", status);
+    return Response.json({ error: message }, { status });
+  }
 }

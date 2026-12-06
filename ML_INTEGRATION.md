@@ -6,20 +6,10 @@ This note describes what is already working and what remains for the ML engineer
 
 - `POST /api/analyze` accepts a PDF or DOCX résumé in the multipart field `resume`.
 - The Next.js server extracts text with PDF.js or Mammoth. Uploads are limited to 5 MB; PDFs are limited to 40 pages; extracted text is limited to 150,000 characters.
-- Skills are detected with a fixed keyword/alias list in `app/api/analyze/route.js`. Experience and education are picked up with simple regular expressions.
-- The endpoint currently returns:
-
-  ```json
-  {
-    "skills": ["JavaScript", "React"],
-    "experience": "4 years of experience",
-    "education": "Bachelor"
-  }
-  ```
-
-- `lib/recommendations.js` compares detected or user-edited skills against six hard-coded roles. It ranks the positive matches and shows up to three. The score is the percentage of that role’s listed skills present in the profile.
-- Users can review, remove, and add skills before recommendations are calculated.
-- Résumés are processed in memory and are not intentionally saved. There is no ML provider, model, API key, or external résumé processing configured.
+- Skills are detected with a keyword/alias list in `lib/profile.js`, including a confidence and a short evidence excerpt. Experience and education use conservative patterns; unknown values are `null`.
+- With `ML_API_URL` and `ML_API_KEY` both set, the server sends extracted text to that service and rejects the request if the service times out or returns an invalid body. Credentials stay server-side. See `.env.example`.
+- `POST /api/recommend` ranks the reviewed skill list. The default ranker is the logistic model in `ml/model.js` (`npm run train:ml` retrains it on synthetic data). The same env vars send that request to the external service instead.
+- Users can review, remove, and add skills before recommendations are calculated. Résumés are processed in memory and are not saved.
 
 ## Work remaining
 
@@ -114,3 +104,17 @@ Before enabling the integration in production, verify:
 - Role catalog and baseline matching: `lib/recommendations.js`
 - Upload, skill review, and results UI: `app/page.js`
 - Local/API behavior tests: `tests/resume-analysis.test.mjs` and `tests/recommendations.test.mjs`
+
+## Update: trained model (in repo)
+
+- `npm run train:ml` (`ml/train.mjs`) trains a one-vs-rest logistic regression on seeded **synthetic** skill profiles and writes `ml/model.js`. Inference lives in `lib/recommendations.js`; the role catalog is in `lib/roleCatalog.js`.
+- Held-out synthetic metrics (stored in the model file): top-1 0.909, Recall@3 0.981. These are optimistic because the test data comes from the same generator as the training data. Real consented résumé data and labelled roles are still needed before claiming real-world accuracy.
+- `/api/analyze` now returns `skillDetails` (confidence from mention count, short evidence excerpt) and `recommendations`. Skill extraction is still keyword/alias-based, not a learned extractor.
+
+## Career-field model (real data)
+
+- `npm run train:fields` (`ai/train.mjs`) trains a TF-IDF + softmax model on the Kaggle "Resume Dataset" (Snehaan Bhawal, résumés scraped from livecareer.com, licence **CC0**). Raw data lives in `ai/archive/` and is git-ignored; only `ai/model/field-model.json` is committed.
+- Held-out real résumés (495): top-1 67.1%, top-3 86.3%. Weak on small categories (Automobile, BPO, Consultant). Categories are broad career fields, not job titles.
+- Inference (`ai/infer.js`) runs on the server inside `/api/analyze`; no résumé text leaves the app unless `ML_API_URL` is configured.
+- Skill-based tech roles (`ml/`) are still trained on synthetic data; no labelled role data exists.
+- `/api/analyze` and `/api/recommend` are rate limited per IP (20/min, in-memory per instance).
